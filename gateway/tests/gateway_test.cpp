@@ -6766,6 +6766,47 @@ TEST_P(ProxyRoute, TheSinkSeesGatewayGeneratedErrorReplies)
     EXPECT_EQ(recs[0].cap[0], "");
 }
 
+// A refusal keeps its decision's tag, so the policy can say whose request it refused:
+// a caller told "no provider key" sees it on their own record, not on nobody's. The
+// next request is refused untagged and must read 0, never the first one's tag.
+TEST_P(ProxyRoute, ARefusalRecordCarriesItsDecisionsTag)
+{
+    NamedBackend b;
+    b.start("alpha");
+    RecordingSink sink;
+    class TaggedDeny final : public llmbridge::Policy
+    {
+      public:
+        llmbridge::Decision decide(const llmbridge::RequestFacts&) noexcept override
+        {
+            const bool first = n.fetch_add(1, std::memory_order_relaxed) == 0;
+            return {.allow = false, .deny_status = 401, .reason = "test", .tag = first ? 42u : 0u};
+        }
+        std::atomic<int> n{0};
+    } pol;
+    start({{"127.0.0.1", b.port(), false, "", UpstreamDialect::OpenAI, ""}}, &pol, &sink, {});
+
+    // A refusal closes its connection, so each request opens one.
+    for (int i = 0; i < 2; ++i)
+    {
+        Client c;
+        ASSERT_TRUE(c.connect(_port));
+        ASSERT_TRUE(c.send(make_request()));
+        EXPECT_NE(c.recv_response().find("401"), std::string::npos);
+        c.close();
+    }
+    for (int i = 0; i < 300 && sink.records().size() < 2; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    shutdown();
+    b.stop();
+
+    const auto recs = sink.records();
+    ASSERT_EQ(recs.size(), 2u);
+    EXPECT_EQ(b.seen(), 0) << "a refusal reached the venue";
+    EXPECT_EQ(recs[0].r.tag, 42u) << "the refusal lost its decision's tag";
+    EXPECT_EQ(recs[1].r.tag, 0u) << "the second refusal inherited the first one's tag";
+}
+
 // A client that gives up on a venue that never answers is still a request that waited.
 // Dropped from the tape, the slowest requests vanish and every latency series reads
 // better than the venue was.

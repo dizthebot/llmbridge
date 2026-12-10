@@ -8,6 +8,23 @@ pre-1.0 caveat: **the API is unstable until v1.0.0, so breaking changes may land
 minor (0.x) releases.** Breaking changes are always called out explicitly below.
 
 
+## [0.110.0]. 2026-12-10
+
+A refused request's record keeps the tag its policy decision set, so a policy that
+knows who sent a request it refuses can say so on the record. Nothing changes for a
+policy that sets no tag on a refusal.
+
+### Changed
+
+- **`Engine::policy_decision` dropped `Decision::tag` on a refusal.** It stored the tag
+  only for an allowed decision, so `RequestRecord::tag` read 0 for every refused request,
+  whatever the policy returned. A sink could not attribute a refusal to the caller the
+  policy had already identified, which hides exactly the refusals a caller can act on,
+  such as a missing credential. The tag is now stored before the refusal is checked.
+  It cannot reach another request: `open_request` resets the request state, the tag
+  with it, before each request. `ProxyRoute.ARefusalRecordCarriesItsDecisionsTag` covers
+  both backends, including a second, untagged refusal that must read 0.
+
 ## [0.109.1]. 2026-11-15
 
 A Gemini reply translated to OpenAI no longer carries the model's reasoning in its answer.

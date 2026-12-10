@@ -37,8 +37,10 @@ namespace llmbridge::detail
     Decision Engine::policy_decision(ClientConn* c, bool whole) noexcept
     {
         const Decision d = _policy->decide(facts_of(c, whole));
-        if (!d.allow) return checked_refusal(c, d);
+        // Kept on a refusal too: the record is the policy's only way to say whose
+        // request it refused. Reset per request by open_request, so it cannot carry over.
         c->req.f.policy_tag = d.tag; // handed back verbatim in FailureFacts
+        if (!d.allow) return checked_refusal(c, d);
         return d;
     }
 
